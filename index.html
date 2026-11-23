@@ -95,6 +95,10 @@ tr.paid td{color:var(--mute)} tr.paid .amt{text-decoration:line-through}
 .solid-btn:hover{transform:translateY(-2px);box-shadow:0 10px 22px rgba(15,157,107,.45)}
 .rem{display:flex;gap:12px;align-items:center;padding:13px 16px}
 .rem+.rem{margin-top:10px}
+.rem.zz{opacity:.62}
+.snz{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:16px;cursor:pointer;flex:none;padding:0;box-shadow:0 1px 2px rgba(0,0,0,.06);transition:all .25s var(--ease)}
+.snz:hover{transform:translateY(-1px);box-shadow:var(--sh)}
+@media(max-width:560px){.rem{gap:9px;padding:11px 12px}.rdate{width:48px}.rdate b{font-size:17px}.snz{width:30px;height:30px;font-size:14px}}
 .rdate{width:58px;text-align:center;border-radius:12px;padding:6px 0;flex:none;box-shadow:0 3px 8px rgba(0,0,0,.08)}
 .rdate b{display:block;font-size:20px;line-height:1}.rdate span{font-size:10.5px;text-transform:uppercase;letter-spacing:.7px}
 .rdate.late{background:var(--redsoft);color:var(--red)}.rdate.soon{background:var(--ambsoft);color:var(--amb)}.rdate.later{background:#eef2f0;color:var(--mute)}.rdate.owe{background:var(--vsoft);color:var(--vio)}
@@ -225,6 +229,15 @@ td.nw,.nw{white-space:nowrap}.ds{display:none}
   <div class="actions"><button class="mini" id="btnLogout">Forget on this device</button><button class="mini" id="btnDemo">Try demo data</button><button class="solid-btn" id="saveSet">Connect</button></div>
 </div></div>
 
+<!-- Master password -->
+<div class="scrim" id="mMaster"><div class="modal" style="max-width:420px">
+  <h3 id="mpTitle">🔒 Master password</h3>
+  <div class="pmeta" id="mpMsg" style="margin-bottom:6px"></div>
+  <label id="mpLab1">Master password</label><input id="mpIn1" type="password" autocomplete="off">
+  <div id="mpNew" style="display:none"><label>Type it again</label><input id="mpIn2" type="password" autocomplete="off"></div>
+  <div class="pmeta" id="mpErr" style="color:var(--red);margin-top:8px;min-height:16px"></div>
+  <div class="actions"><button class="mini" id="mpCancel">Cancel</button><button class="solid-btn" id="mpOk">Confirm</button></div>
+</div></div>
 <div class="toast" id="toast"></div>
 <input type="file" id="proofFile" accept="image/*,application/pdf" style="display:none" onchange="uploadProof(this.files[0])">
 
@@ -283,6 +296,31 @@ async function load(){
   }
   busy(0);
 }
+/* ---------- 🔒 master password (asked before ticking paid and before deleting) ---------- */
+const MP_KEY='lt2_master_v1';
+async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('loantracker|'+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
+function mpGet(){try{return localStorage.getItem(MP_KEY);}catch(e){return null;}}
+function askMaster(what){
+  return new Promise(res=>{
+    const has=!!mpGet(),m=$('#mMaster'),i1=$('#mpIn1'),i2=$('#mpIn2'),err=$('#mpErr');
+    $('#mpTitle').textContent=has?'🔒 Enter master password':'🔒 Create your master password';
+    $('#mpMsg').innerHTML=has?esc(what):'Choose a master password. It will be asked every time you <b>mark paid / unpaid</b> or <b>delete</b> something.<br><br>Next: '+esc(what);
+    $('#mpLab1').textContent=has?'Master password':'New master password (at least 4 characters)';
+    $('#mpNew').style.display=has?'none':'';i1.value='';i2.value='';err.textContent='';
+    m.classList.add('on');setTimeout(()=>i1.focus(),80);
+    const done=v=>{m.classList.remove('on');$('#mpOk').onclick=$('#mpCancel').onclick=i1.onkeydown=i2.onkeydown=null;res(v);};
+    const ok=async()=>{
+      const v=i1.value;
+      if(!has){if(v.length<4){err.textContent='Use at least 4 characters.';return;}if(v!==i2.value){err.textContent='The two entries do not match.';return;}
+        try{localStorage.setItem(MP_KEY,await sha(v));}catch(e){}toast('Master password saved 🔒');return done(true);}
+      if(await sha(v)===mpGet())return done(true);
+      err.textContent='Wrong master password.';i1.value='';i1.focus();
+    };
+    $('#mpOk').onclick=ok;$('#mpCancel').onclick=()=>done(false);
+    i1.onkeydown=i2.onkeydown=e=>{if(e.key==='Enter')ok();if(e.key==='Escape')done(false);};
+  });
+}
+
 async function act(action,data,msg){busy(1);try{const j=await api(action,data);apply(j);
   if(msg){let m=msg;if(j.synced&&/^[A-Za-z]/.test(j.synced)&&!/^(not|skipped|sync)/.test(j.synced))m+=' · also ticked in Loans sa akin ('+j.synced+')';else if(j.synced&&/^sync failed/.test(j.synced))m+=' · ⚠ '+j.synced;toast(m);}}
   catch(e){toast('Error: '+e.message);render();}busy(0);}
@@ -331,7 +369,8 @@ function vDash(){
   const ks=Object.keys(months).sort().slice(0,8),mx=Math.max(1,...ks.map(k=>Math.max(months[k].in,months[k].out)));
   const chart=ks.length?`<div class="chart">${ks.map(k=>`<div class="col"><div class="pair"><div class="b in" title="In ${peso0(months[k].in)}" data-h="${months[k].in/mx*90}"></div></div><div class="m">${MON[+k.slice(5)-1]} ${k.slice(2,4)}</div></div>`).join('')}</div><div class="legend"><span><i style="background:var(--g)"></i>Coming in (they pay you)</span></div>`:'<div class="empty">Nothing upcoming 🎉</div>';
   const L=groups('LENT','active'),O=groups('BORROWED','active');
-  return `<div class="grid kpis">
+  return `<h2 style="margin-top:4px">${ic('bell')} Next up</h2><div class="stack" style="margin-bottom:22px">${nextUp()}</div>
+  <div class="grid kpis">
     ${kp('g','wallet','Owed to you',T.left,`${peso0(T.paid)} collected of ${peso0(T.total)}`,'solid')}
     ${kp('r','alert','Overdue to you',T.overdue,`${T.odCount} late installment${T.odCount===1?'':'s'}`)}
     ${kp('a','clock','Coming in · 30 days',T.month,'Due to you in the next 30 days')}
@@ -340,8 +379,7 @@ function vDash(){
   <div class="grid two" style="margin-top:6px">
     <div><h2>${ic('users')} Who owes you</h2><div class="stack">${L.length?L.map(g=>groupCard(g,'LENT')).join(''):'<div class="card empty">No loans yet.</div>'}</div>
       ${O.length?`<h2>${ic('bank')} Who you owe</h2><div class="stack">${O.map(g=>groupCard(g,'BORROWED')).join('')}</div>`:''}</div>
-    <div><h2>${ic('chart')} Money coming in, by month</h2><div class="card">${chart}</div>
-      <h2>${ic('bell')} Next up</h2><div class="stack">${nextUp()}</div></div>
+    <div><h2>${ic('chart')} Money coming in, by month</h2><div class="card">${chart}</div></div>
   </div>`;
 }
 function groupCard(g,dir){
@@ -350,13 +388,40 @@ function groupCard(g,dir){
    <div class="pmain"><div class="pname">${esc(g.name)} ${pill}</div><div class="pmeta">${g.loans.length} loan${g.loans.length>1?'s':''} · next ${g.next?fmtD(g.next.DueDate):'—'}</div><div class="bar ${dir==='BORROWED'?'v':''}"><i data-w="${g.total?g.paid/g.total*100:0}"></i></div></div>
    <div><div class="pamt">${peso0(g.left)}</div><div class="pmeta" style="text-align:right">left</div></div></div>`;
 }
-function nextUp(){const L=S.schedule.filter(s=>!s.IsPaid&&s.DueDate&&s.DueDate>=addDays(S.today,-60)).sort((a,b)=>a.DueDate<b.DueDate?-1:1).slice(0,5);return L.length?L.map(remRow).join(''):'<div class="card empty">All caught up.</div>';}
+/* ---------- 💤 snooze reminders (per loan, saved on this device) ---------- */
+const SNZ_KEY='lt2_snooze_v1';
+function snzAll(){try{return JSON.parse(localStorage.getItem(SNZ_KEY)||'{}');}catch(e){return {};}}
+function snzSet(id,v){const m=snzAll();if(v)m[id]=v;else delete m[id];try{localStorage.setItem(SNZ_KEY,JSON.stringify(m));}catch(e){}}
+function snoozed(id){const v=snzAll()[id];return !!v&&(v==='forever'||S.today<v);}
+function snzLabel(id){const v=snzAll()[id];return v==='forever'?'Snoozed':'Snoozed until '+fmtD(v);}
+function snoozedRows(){ // one row per snoozed loan: its next unpaid line
+  const seen=new Set();return S.schedule.filter(s=>!s.IsPaid&&s.DueDate&&snoozed(s.LoanID)).sort((a,b)=>a.DueDate<b.DueDate?-1:1).filter(s=>!seen.has(s.LoanID)&&seen.add(s.LoanID));}
+function snoozedBlock(){const Z=snoozedRows();return Z.length?`<h2 style="font-size:13px;color:var(--mute);margin-top:18px">💤 Snoozed <span class="pill plain">${Z.length}</span></h2>${Z.map(remRow).join('')}`:'';}
+function nextUp(){const L=S.schedule.filter(s=>!s.IsPaid&&s.DueDate&&s.DueDate>=addDays(S.today,-60)&&!snoozed(s.LoanID)).sort((a,b)=>a.DueDate<b.DueDate?-1:1).slice(0,5);
+  return (L.length?L.map(remRow).join(''):'<div class="card empty">All caught up.</div>')+snoozedBlock();}
+function openSnooze(id){
+  const l=S.loans.find(x=>x.LoanID===id)||{},p=partyOf(l.PartyID),on=snoozed(id);
+  let m=document.getElementById('mSnooze');
+  if(!m){m=document.createElement('div');m.className='scrim';m.id='mSnooze';document.body.appendChild(m);}
+  m.innerHTML=`<div class="modal" style="max-width:420px"><h3>💤 Snooze reminder</h3>
+    <div class="pmeta" style="margin-bottom:12px"><b>${esc(p.Name)}</b> · ${esc(l.Purpose||l.LoanID)}${on?`<br><span class="pill plain" style="margin-top:6px">${esc(snzLabel(id))}</span>`:''}</div>
+    <button class="solid-btn" style="width:100%" id="snzForever">💤 Snooze (indefinitely)</button>
+    <label style="margin-top:16px">Snooze until</label>
+    <div style="display:flex;gap:8px"><input type="date" id="snzDate" min="${addDays(S.today,1)}" value="${addDays(S.today,7)}"><button class="mini" id="snzUntil" style="white-space:nowrap">Snooze until date</button></div>
+    <div class="actions">${on?'<button class="mini" id="snzOff">🔔 Unsnooze</button>':''}<button class="mini" data-close>Cancel</button></div></div>`;
+  const fin=(v,msg)=>{snzSet(id,v);closeM();render();toast(msg);};
+  m.querySelector('#snzForever').onclick=()=>fin('forever','Snoozed — moved to the bottom 💤');
+  m.querySelector('#snzUntil').onclick=()=>{const d=m.querySelector('#snzDate').value;if(!d||d<=S.today)return toast('Pick a date after today');fin(d,'Snoozed until '+fmtD(d)+' 💤');};
+  const off=m.querySelector('#snzOff');if(off)off.onclick=()=>fin(null,'Reminder is back 🔔');
+  openM('#mSnooze');
+}
 function remRow(i){
   const l=S.loans.find(x=>x.LoanID===i.LoanID)||{};const p=partyOf(l.PartyID);const[k,t]=status(i);const d=(i.DueDate||'--').split('-');const owe=l.Direction==='BORROWED';
   const cls=owe?'owe':(k==='late'?'late':k==='soon'?'soon':'later');
-  return `<div class="card rem hov"><div class="rdate ${cls}"><b>${+d[2]||'—'}</b><span>${d[1]?MON[+d[1]-1]:''}</span></div>
-    <div class="pmain"><div class="pname">${owe?'Pay ':''}${esc(p.Name)} ${owe?'<span class="pill owe">You owe</span>':''}</div><div class="pmeta">${esc(l.Purpose||l.LoanID)} · #${esc(i.InstallmentNo)} · <span class="pill ${k}">${t}</span></div></div>
-    <div class="pamt">${peso0(i.AmountDue)}</div><button class="chk" data-pay="${i.ScheduleID}" data-paid="0" title="Mark paid">${ic('check')}</button></div>`;
+  const z=snoozed(i.LoanID);
+  return `<div class="card rem hov${z?' zz':''}"><div class="rdate ${z?'later':cls}"><b>${+d[2]||'—'}</b><span>${d[1]?MON[+d[1]-1]:''}</span></div>
+    <div class="pmain"><div class="pname">${owe?'Pay ':''}${esc(p.Name)} ${owe?'<span class="pill owe">You owe</span>':''}</div><div class="pmeta">${esc(l.Purpose||l.LoanID)} · #${esc(i.InstallmentNo)} · ${z?`<span class="pill plain">💤 ${esc(snzLabel(i.LoanID).replace('Snoozed ','').replace('Snoozed','indefinitely'))}</span>`:`<span class="pill ${k}">${t}</span>`}</div></div>
+    <div class="pamt">${peso0(i.AmountDue)}</div><button class="snz" data-snz="${esc(i.LoanID)}" title="${z?'Snoozed — tap to change':'Snooze this reminder'}">${z?'🔔':'💤'}</button><button class="chk" data-pay="${i.ScheduleID}" data-paid="0" title="Mark paid">${ic('check')}</button></div>`;
 }
 
 function vLoans(){
@@ -407,10 +472,10 @@ function vDone(){
 function vRem(){
   const open=S.schedule.filter(s=>!s.IsPaid&&s.DueDate).sort((a,b)=>a.DueDate<b.DueDate?-1:1);
   const dirOf=s=>(S.loans.find(l=>l.LoanID===s.LoanID)||{}).Direction;
-  const inc=open.filter(s=>dirOf(s)==='LENT'),out=open.filter(s=>dirOf(s)==='BORROWED');
+  const inc=open.filter(s=>dirOf(s)==='LENT'&&!snoozed(s.LoanID)),out=open.filter(s=>dirOf(s)==='BORROWED');
   const sec=(t,i,arr,e)=>`<h2>${ic(i)} ${t} <span class="pill plain">${arr.length}</span></h2>${arr.length?arr.map(remRow).join(''):`<div class="card empty">${e}</div>`}`;
   return `<div class="grid two"><div>${sec('Overdue — collect now','alert',inc.filter(s=>s.DueDate<S.today),'Nothing overdue 🎉')}${sec('Due to you in 7 days','clock',inc.filter(s=>s.DueDate>=S.today&&diff(s.DueDate,S.today)<=7),'Nothing this week.')}</div>
-    <div>${sec('Later','bell',inc.filter(s=>diff(s.DueDate,S.today)>7).slice(0,12),'Nothing later.')}</div></div>`;
+    <div>${sec('Later','bell',inc.filter(s=>diff(s.DueDate,S.today)>7).slice(0,12),'Nothing later.')}</div></div>${snoozedBlock()}`;
 }
 
 function vStmt(){
@@ -517,13 +582,16 @@ document.addEventListener('click',async e=>{
   if(d.goto){tab='loans';dirFilter=d.dir;render();setTimeout(()=>{const el=document.getElementById('p_'+d.goto);el&&el.scrollIntoView({behavior:'smooth',block:'start'});},80);return;}
   if(d.stmt){tab='stmt';stmtParty=d.stmt;window.scrollTo({top:0,behavior:'smooth'});return render();}
   if(d.toggle){const c=t.closest('.loan'),b=c.querySelector('.lbody');if(openLoans.has(d.toggle)){openLoans.delete(d.toggle);c.classList.remove('open');b.style.maxHeight=0;}else{openLoans.add(d.toggle);c.classList.add('open');b.style.maxHeight=b.scrollHeight+'px';}return;}
-  if(d.pay){const on=d.paid==='1';t.classList.add('busy');return act('setPaid',{id:d.pay,paid:!on,date:todayISO()},on?'Marked unpaid':'Payment recorded ✓');}
-  if(d.delline){if(confirm('Delete this line (and its payment, if any)?'))act('deleteLine',{id:d.delline},'Line deleted');return;}
+  if(d.pay){const on=d.paid==='1';const s=S.schedule.find(x=>x.ScheduleID===d.pay);
+    if(!(await askMaster((on?'Mark as UNPAID: ':'Mark as PAID: ')+(s?fmtD(s.DueDate)+' · '+peso(s.AmountDue):''))))return;
+    t.classList.add('busy');return act('setPaid',{id:d.pay,paid:!on,date:todayISO()},on?'Marked unpaid':'Payment recorded ✓');}
+  if(d.delline){const s=S.schedule.find(x=>x.ScheduleID===d.delline);if(await askMaster('DELETE this line: '+(s?fmtD(s.DueDate)+' · '+peso(s.AmountDue):'')+' (and its payment, if any).'))act('deleteLine',{id:d.delline},'Line deleted');return;}
+  if(d.snz){return openSnooze(d.snz);}
   if(d.photo){return loanPhoto(d.photo);}
   if(d.proof){return pickProof(d.proof);}
   if(d.unproof){if(confirm('Detach this proof? (The file stays in your Google Drive.)'))act('removeProof',{paymentId:d.unproof},'Proof detached');return;}
-  if(d.delpay){if(confirm('Delete this payment?'))act('deletePayment',{id:d.delpay},'Payment deleted');return;}
-  if(d.delloan){if(confirm('Delete this whole loan, its schedule and payments? This cannot be undone.'))act('deleteLoan',{id:d.delloan},'Loan deleted');return;}
+  if(d.delpay){const p=S.payments.find(x=>x.PaymentID===d.delpay);if(await askMaster('DELETE this payment'+(p?': '+fmtD(p.PaymentDate)+' · '+peso(p.Amount):'')+'.'))act('deletePayment',{id:d.delpay},'Payment deleted');return;}
+  if(d.delloan){if(await askMaster('DELETE loan '+d.delloan+' with its whole schedule and payments. This cannot be undone.'))act('deleteLoan',{id:d.delloan},'Loan deleted');return;}
   if(d.addpay){payFor=d.addpay;$('#yD').value=todayISO();$('#yA').value='';$('#yR').value='';return openM('#mPay');}
   if(d.addline){lineFor=d.addline;$('#xD').value=todayISO();$('#xA').value='';$('#xN').value='';return openM('#mLine');}
   if(d.rename){const to=prompt('Rename:',d.name);if(to&&to.trim()&&to!==d.name)act('renameParty',{id:d.rename,name:to.trim()},'Renamed');return;}
